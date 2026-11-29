@@ -194,6 +194,38 @@ describe('Statistical Card and native report query semantics', () => {
     },
   );
 
+  it.each([
+    { op: 'and', expected: ['expense'] },
+    { op: 'or', expected: ['expense', 'income', 'off-budget', 'refund'] },
+  ] as const)(
+    'combines a custom query filter with native conditions using $op',
+    async ({ op, expected }) => {
+      const { filters, errors } = conditionsToAQL([
+        { field: 'category', op: 'is', value: 'food' },
+      ]);
+      expect(errors).toEqual([]);
+      const queryFilter = { id: { $oneof: ['expense', 'income'] } };
+      const filter = {
+        [op === 'or' ? '$or' : '$and']: [...filters, queryFilter],
+      };
+      const result = await aqlQuery(
+        q('transactions')
+          .options({ splits: 'inline' })
+          .filter({
+            $and: [
+              { date: { $gte: '2024-01-01' } },
+              { date: { $lte: '2024-01-31' } },
+            ],
+          })
+          .filter(filter)
+          .select(['id']),
+      );
+      expect(result.data.map((row: { id: string }) => row.id).sort()).toEqual(
+        [...expected].sort(),
+      );
+    },
+  );
+
   it('compares inline splits with native report defaults without counting the parent', async () => {
     await db.insertTransaction({
       id: 'parent',

@@ -425,6 +425,68 @@ describe('dashboard queries', () => {
     });
   });
 
+  it('duplicates a statistical card independently on the same dashboard', async () => {
+    await db.insertWithSchema('dashboard_pages', {
+      id: 'duplicate-page',
+      name: 'Dashboard',
+    });
+    const meta = {
+      name: 'Original',
+      operation: 'mean' as const,
+      amountMode: 'expense' as const,
+      conditions: [
+        { field: 'category' as const, op: 'is' as const, value: 'food' },
+      ],
+      conditionsOp: 'and' as const,
+      showSampleInfo: true,
+    };
+    await runMutator(() =>
+      dashboardApp.handlers['dashboard-add-widget']({
+        type: 'statistical-card',
+        width: 4,
+        height: 2,
+        x: 0,
+        y: 0,
+        meta,
+        dashboard_page_id: 'duplicate-page',
+      }),
+    );
+    const [original] = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'duplicate-page',
+    });
+    await runMutator(() =>
+      dashboardApp.handlers['dashboard-copy-widget']({
+        id: original.id,
+        targetDashboardPageId: 'duplicate-page',
+      }),
+    );
+    const widgets = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'duplicate-page',
+    });
+    expect(widgets).toHaveLength(2);
+    const copy = widgets.find(widget => widget.id !== original.id);
+    expect(copy).toBeDefined();
+    if (!copy) throw new Error('Duplicate not found');
+    expect(copy.meta).toEqual(meta);
+    expect(copy).toMatchObject({ width: 4, height: 2 });
+    await runMutator(() =>
+      dashboardApp.handlers['dashboard-update-widget']({
+        id: copy.id,
+        meta: { ...meta, name: 'Edited duplicate' },
+      }),
+    );
+    const updated = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'duplicate-page',
+    });
+    expect(updated.find(widget => widget.id === original.id)?.meta).toEqual(
+      meta,
+    );
+    expect(updated.find(widget => widget.id === copy.id)?.meta).toEqual({
+      ...meta,
+      name: 'Edited duplicate',
+    });
+  });
+
   it('imports exported statistical settings and legacy settings without a monetary mode', async () => {
     const filePath = join(
       mkdtempSync(join(tmpdir(), 'actual-statistical-dashboard-')),
