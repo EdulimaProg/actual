@@ -25,6 +25,7 @@ const ALL_WIDGET_TYPES = allWidgetTypes(
   'budget-analysis-card',
   'markdown-card',
   'summary-card',
+  'statistical-card',
   'calendar-card',
   'formula-card',
   'custom-report',
@@ -35,6 +36,10 @@ const ALL_WIDGET_TYPES = allWidgetTypes(
 );
 
 describe('isWidgetType', () => {
+  it('recognizes statistical cards for dashboard import', () => {
+    expect(isWidgetType('statistical-card')).toBe(true);
+  });
+
   it('all known widget types should be recognized', () => {
     for (const type of ALL_WIDGET_TYPES) {
       expect(isWidgetType(type)).toBe(true);
@@ -329,5 +334,51 @@ describe('dashboard queries', () => {
     });
     expect(widgets).toHaveLength(1);
     expect(widgets[0].type).toBe('net-worth-card');
+  });
+
+  it('preserves independent statistical card settings when copying to another dashboard', async () => {
+    await db.insertWithSchema('dashboard_pages', {
+      id: 'source',
+      name: 'Source',
+    });
+    await db.insertWithSchema('dashboard_pages', {
+      id: 'target',
+      name: 'Target',
+    });
+    const meta = {
+      operation: 'percentile' as const,
+      percentile: 75,
+      timeFrame: {
+        start: '2024-01-01',
+        end: '2024-12-31',
+        mode: 'static' as const,
+      },
+    };
+    await runMutator(() =>
+      dashboardApp.handlers['dashboard-add-widget']({
+        type: 'statistical-card',
+        width: 4,
+        height: 2,
+        x: 0,
+        y: 0,
+        meta,
+        dashboard_page_id: 'source',
+      }),
+    );
+    const [original] = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'source',
+    });
+    await runMutator(() =>
+      dashboardApp.handlers['dashboard-copy-widget']({
+        id: original.id,
+        targetDashboardPageId: 'target',
+      }),
+    );
+    const [copy] = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'target',
+    });
+    expect(copy.id).not.toBe(original.id);
+    expect(copy.type).toBe('statistical-card');
+    expect(copy.meta).toEqual(meta);
   });
 });

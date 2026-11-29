@@ -17,6 +17,7 @@ import { MonteCarlo } from './reports/monte-carlo/MonteCarlo';
 import { NetWorth } from './reports/NetWorth';
 import { Sankey } from './reports/Sankey';
 import { Spending } from './reports/Spending';
+import { StatisticalReport } from './reports/StatisticalCard';
 import { Summary } from './reports/Summary';
 import { ReportsDashboardRouter } from './ReportsDashboardRouter';
 
@@ -171,6 +172,14 @@ export function ReportRouter() {
         element={
           <ReportBoundary>
             <Summary />
+          </ReportBoundary>
+        }
+      />
+      <Route
+        path="/statistical/:id"
+        element={
+          <ReportBoundary>
+            <StatisticalReport />
           </ReportBoundary>
         }
       />

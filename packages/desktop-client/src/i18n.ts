@@ -5,6 +5,7 @@ import i18n from 'i18next';
 import resourcesToBackend from 'i18next-resources-to-backend';
 
 import { languages } from './languages';
+import { statisticalCardTranslations } from './statisticalCardTranslations';
 
 export const availableLanguages = Platform.isPlaywright
   ? []
@@ -13,11 +14,21 @@ export const availableLanguages = Platform.isPlaywright
 const isLanguageAvailable = (language: string) =>
   Object.hasOwn(languages, `/locale/${language}.json`);
 
-const loadLanguage = (language: string) => {
+export const loadLanguage = async (language: string) => {
   if (!isLanguageAvailable(language)) {
     throw new Error(`Unknown locale ${language}`);
   }
-  return languages[`/locale/${language}.json`]();
+  const translations = await languages[`/locale/${language}.json`]();
+  return {
+    default: {
+      ...translations.default,
+      ...Object.fromEntries(
+        Object.entries(statisticalCardTranslations[language] ?? {}).filter(
+          ([key]) => !translations.default[key],
+        ),
+      ),
+    },
+  };
 };
 
 void i18n

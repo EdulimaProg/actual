@@ -399,6 +399,7 @@ type SpecializedWidget =
   | MarkdownWidget
   | MonteCarloWidget
   | SummaryWidget
+  | StatisticalWidget
   | CalendarWidget
   | FormulaWidget
   | SankeyWidget
@@ -437,6 +438,45 @@ export type SummaryWidget = AbstractWidget<
     conditionsOp?: 'and' | 'or';
     timeFrame?: TimeFrame;
     content?: string;
+  } | null
+>;
+
+export type StatisticalOperation =
+  | 'mean'
+  | 'weightedMean'
+  | 'median'
+  | 'mode'
+  | 'min'
+  | 'max'
+  | 'range'
+  | 'percentile'
+  | 'quartile'
+  | 'iqr'
+  | 'stddev'
+  | 'variance'
+  | 'movingAverage'
+  | 'frequency'
+  | 'count'
+  | 'outliers';
+
+export type StatisticalWidget = AbstractWidget<
+  'statistical-card',
+  {
+    name?: string;
+    conditions?: RuleConditionEntity[];
+    conditionsOp?: 'and' | 'or';
+    timeFrame?: TimeFrame;
+    operation?: StatisticalOperation;
+    weighting?: 'absolute' | 'equal';
+    fontSizeMode?: 'dynamic' | 'static';
+    staticFontSize?: number;
+    percentile?: number;
+    quartile?: number;
+    windowDays?: number;
+    frequencyUnit?: 'day' | 'week';
+    outlierMethod?: 'iqr' | 'hampel';
+    outlierThreshold?: number;
+    excludeOutliers?: boolean;
   } | null
 >;
 

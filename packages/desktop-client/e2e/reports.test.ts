@@ -79,6 +79,27 @@ test.describe('Reports', () => {
     await expect(menu.getByRole('button', { name: 'Rename' })).toBeVisible();
   });
 
+  test('creates and configures a statistical card', async () => {
+    await reportsPage.addWidget('Statistical card');
+    const item = page.locator('.react-grid-item').last();
+    await item.scrollIntoViewIfNeeded();
+    const card = item.getByRole('button', { name: /Statistical card/ });
+    await expect(card).toBeVisible();
+    await expect(card).toMatchThemeScreenshots();
+    await card.click();
+    await expect(page).toHaveURL(/\/reports\/statistical\//);
+    await page.getByTestId('field-select').first().getByRole('button').click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Transaction count' })
+      .click();
+    await page.getByRole('button', { name: 'Save widget' }).click();
+    await page.reload();
+    await expect(
+      page.getByText('Transaction count', { exact: true }),
+    ).toBeVisible();
+  });
+
   test('loads net worth graph and checks visuals', async () => {
     await reportsPage.goToNetWorthPage();
     await expect(page).toMatchThemeScreenshots();

@@ -41,6 +41,7 @@ export function isWidgetType(
     'budget-analysis-card',
     'markdown-card',
     'summary-card',
+    'statistical-card',
     'calendar-card',
     'formula-card',
     'custom-report',

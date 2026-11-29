@@ -1,6 +1,7 @@
 import i18n from 'i18next';
 
-import { availableLanguages, setI18NextLanguage } from './i18n';
+import { availableLanguages, loadLanguage, setI18NextLanguage } from './i18n';
+import { statisticalCardTranslations } from './statisticalCardTranslations';
 
 vi.mock('i18next', () => {
   const i18nMock = {
@@ -17,7 +18,9 @@ vi.mock('./languages', () => ({
   languages: {
     '/locale/en.json': vi.fn(),
     '/locale/uk.json': vi.fn(),
-    '/locale/pt-BR.json': vi.fn(),
+    '/locale/pt-BR.json': vi
+      .fn()
+      .mockResolvedValue({ default: { Mean: 'Média' } }),
   },
 }));
 
@@ -86,4 +89,36 @@ describe('setI18NextLanguage', () => {
     );
     expect(vi.mocked(i18n).changeLanguage).toHaveBeenCalledWith('en');
   });
+});
+
+test('loads statistical card translations without replacing existing translations', async () => {
+  const result = await loadLanguage('pt-BR');
+  expect(result.default['Statistical card']).toBe('Cartão estatístico');
+  expect(result.default['Statistical mode']).toBe('Moda');
+  expect(result.default.Mean).toBe('Média');
+});
+
+test('provides every statistical card message for the supported translated languages', () => {
+  const reference = Object.keys(statisticalCardTranslations['pt-BR']).sort();
+  for (const locale of [
+    'ca',
+    'de',
+    'es',
+    'fr',
+    'it',
+    'nb-NO',
+    'nl',
+    'pl',
+    'pt-BR',
+    'ru',
+    'sv',
+    'uk',
+    'zh-Hant',
+  ]) {
+    const translations = statisticalCardTranslations[locale];
+    expect(Object.keys(translations).sort()).toEqual(reference);
+    expect(
+      Object.values(translations).every(value => value.trim().length > 0),
+    ).toBe(true);
+  }
 });

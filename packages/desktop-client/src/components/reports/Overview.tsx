@@ -68,6 +68,7 @@ import { MonteCarloCard } from './reports/monte-carlo/MonteCarloCard';
 import { NetWorthCard } from './reports/NetWorthCard';
 import { SankeyCard } from './reports/SankeyCard';
 import { SpendingCard } from './reports/SpendingCard';
+import { StatisticalCard } from './reports/StatisticalCard';
 import { SummaryCard } from './reports/SummaryCard';
 
 function getWidgetMinHeight(widget: DashboardWidgetEntity) {
@@ -91,6 +92,7 @@ function getWidgetMinWidth(widget: DashboardWidgetEntity) {
     case 'markdown-card':
     case 'cash-flow-card':
     case 'summary-card':
+    case 'statistical-card':
       return 2;
     default:
       return 3;
@@ -635,6 +637,10 @@ export function Overview({ dashboard }: OverviewProps) {
                               text: t('Summary card'),
                             },
                             {
+                              name: 'statistical-card' as const,
+                              text: t('Statistical card'),
+                            },
+                            {
                               name: 'calendar-card' as const,
                               text: t('Calendar card'),
                             },
@@ -890,6 +896,15 @@ export function Overview({ dashboard }: OverviewProps) {
                           />
                         ) : widget.type === 'summary-card' ? (
                           <SummaryCard
+                            widgetId={item.i}
+                            isEditing={isEditing}
+                            meta={widget.meta}
+                            onMetaChange={newMeta =>
+                              onMetaChange(item, newMeta)
+                            }
+                          />
+                        ) : widget.type === 'statistical-card' ? (
+                          <StatisticalCard
                             widgetId={item.i}
                             isEditing={isEditing}
                             meta={widget.meta}
