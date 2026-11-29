@@ -1020,3 +1020,24 @@ const invalidFilterTranslations: Record<string, string> = {
 for (const [locale, value] of Object.entries(invalidFilterTranslations)) {
   statisticalCardTranslations[locale]['Invalid transaction filters'] = value;
 }
+const unsupportedCustomFilterTranslations: Record<string, string> = {
+  ca: 'Filtre de transaccions personalitzat no compatible',
+  de: 'Nicht unterstützter benutzerdefinierter Transaktionsfilter',
+  es: 'Filtro de transacciones personalizado no compatible',
+  fr: 'Filtre de transaction personnalisé non pris en charge',
+  it: 'Filtro delle transazioni personalizzato non supportato',
+  'nb-NO': 'Egendefinert transaksjonsfilter støttes ikke',
+  nl: 'Aangepast transactiefilter wordt niet ondersteund',
+  pl: 'Nieobsługiwany niestandardowy filtr transakcji',
+  'pt-BR': 'Filtro personalizado de transações não suportado',
+  ru: 'Неподдерживаемый пользовательский фильтр транзакций',
+  sv: 'Anpassat transaktionsfilter stöds inte',
+  uk: 'Користувацький фільтр транзакцій не підтримується',
+  'zh-Hant': '不支援的自訂交易篩選條件',
+};
+for (const [locale, value] of Object.entries(
+  unsupportedCustomFilterTranslations,
+)) {
+  statisticalCardTranslations[locale]['Unsupported custom transaction filter'] =
+    value;
+}

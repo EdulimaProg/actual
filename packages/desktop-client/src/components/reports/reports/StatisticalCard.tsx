@@ -24,6 +24,7 @@ import { FinancialText } from '#components/FinancialText';
 import { Page, PageHeader } from '#components/Page';
 import { PrivacyFilter } from '#components/PrivacyFilter';
 import { DateRange } from '#components/reports/DateRange';
+import { buildDateRangePresets } from '#components/reports/dateRangePresets';
 import { Header } from '#components/reports/Header';
 import { LoadingIndicator } from '#components/reports/LoadingIndicator';
 import { ReportCard } from '#components/reports/ReportCard';
@@ -81,7 +82,7 @@ function useStatistics(meta: Meta, start: string, end: string) {
   const [state, setState] = useState<{
     key: string;
     rows: Row[] | null;
-    error: 'filter' | 'query' | null;
+    error: 'filter' | 'custom-filter' | 'query' | null;
   }>({
     key: '',
     rows: null,
@@ -96,14 +97,27 @@ function useStatistics(meta: Meta, start: string, end: string) {
     setState({ key: queryKey, rows: null, error: null });
     async function load() {
       try {
-        if (conditions.some(condition => condition.customName)) {
+        const customConditions = conditions.filter(
+          condition => condition.queryFilter !== undefined,
+        );
+        if (
+          customConditions.some(
+            condition =>
+              !condition.queryFilter ||
+              typeof condition.queryFilter !== 'object' ||
+              Array.isArray(condition.queryFilter) ||
+              Object.keys(condition.queryFilter).length === 0,
+          )
+        ) {
           if (!cancelled) {
-            setState({ key: queryKey, rows: null, error: 'filter' });
+            setState({ key: queryKey, rows: null, error: 'custom-filter' });
           }
           return;
         }
         const response = await send('make-filters-from-conditions', {
-          conditions,
+          conditions: conditions.filter(
+            condition => condition.queryFilter === undefined,
+          ),
         });
         if (
           'errors' in response &&
@@ -115,7 +129,12 @@ function useStatistics(meta: Meta, start: string, end: string) {
           }
           return;
         }
-        const { filters } = response;
+        const filters = [
+          ...response.filters,
+          ...customConditions.flatMap(condition =>
+            condition.queryFilter ? [condition.queryFilter] : [],
+          ),
+        ];
         if (cancelled) return;
         const query = q('transactions')
           .options({ splits: 'inline' })
@@ -192,6 +211,8 @@ function Result({
       <View role="alert">
         {error === 'filter' ? (
           <Trans>Invalid transaction filters</Trans>
+        ) : error === 'custom-filter' ? (
+          <Trans>Unsupported custom transaction filter</Trans>
         ) : (
           <Trans>Unable to load transactions</Trans>
         )}
@@ -219,7 +240,7 @@ function Result({
   }
   const sampleDetails = meta.showSampleInfo && result && (
     <PrivacyFilter>
-      <View style={{ fontSize: 12, textAlign: 'center' }}>
+      <View style={{ fontSize: 12, textAlign: 'center', flexShrink: 0 }}>
         <div>
           <Trans>Transactions found</Trans>:{' '}
           {integerFormat.format(result.sample.found)}
@@ -308,20 +329,23 @@ function Result({
     <View
       style={{
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'safe center',
         padding: 8,
         textAlign: 'center',
         width: '100%',
         height: '100%',
         containerType: 'size',
+        minHeight: 0,
+        overflow: 'auto',
       }}
     >
       <FinancialText
         style={{
+          flexShrink: 0,
           fontSize:
             meta.fontSizeMode === 'static'
               ? `${meta.staticFontSize ?? 32}px`
-              : `min(${160 / Math.max(formatted.length, 1)}cqi, calc(100cqb - 16px))`,
+              : `min(${160 / Math.max(formatted.length, 1)}cqi, max(12px, calc(${meta.showSampleInfo || meta.showLowSampleWarning ? 45 : 100}cqb - 16px)))`,
         }}
       >
         <PrivacyFilter>
@@ -338,7 +362,7 @@ function Result({
         !['count', 'outliers'].includes(operation) &&
         result.sample.used < minSampleSize && (
           <PrivacyFilter>
-            <View>
+            <View style={{ flexShrink: 0 }}>
               <Trans>Small sample</Trans>
             </View>
           </PrivacyFilter>
@@ -497,6 +521,13 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
     conditions: filters.conditions,
     conditionsOp: filters.conditionsOp,
   };
+  function changeDates(start: string, end: string, mode: TimeFrame['mode']) {
+    setStart(start);
+    setEnd(end);
+    setMode(mode);
+    setSlidingUnit(null);
+    setMeta({ ...meta, statisticalPeriod: undefined });
+  }
   function numberInput(
     label: string,
     value: number,
@@ -532,13 +563,17 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
         earliestTransaction={bounds.earliest}
         latestTransaction={bounds.latest}
         show1Month
-        onChangeDates={(start, end, mode) => {
-          setStart(start);
-          setEnd(end);
-          setMode(mode);
-          setSlidingUnit(null);
-          setMeta({ ...meta, statisticalPeriod: undefined });
-        }}
+        showFutureRange
+        hideModeToggle={meta.statisticalPeriod !== undefined}
+        dateRangePresets={buildDateRangePresets({
+          t,
+          earliestTransaction: bounds.earliest,
+          latestTransaction: bounds.latest,
+          show1Month: true,
+          includeAllTime: allMonths.length > 0,
+          onSelectRange: ([start, end, mode]) => changeDates(start, end, mode),
+        })}
+        onChangeDates={changeDates}
         filters={filters.conditions}
         conditionsOp={filters.conditionsOp}
         onApply={filters.onApply}

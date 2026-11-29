@@ -352,8 +352,22 @@ describe('dashboard queries', () => {
     });
     const meta = {
       operation: 'percentile' as const,
+      name: 'Cost analysis',
+      conditions: [
+        { field: 'category' as const, op: 'is' as const, value: 'food' },
+      ],
+      conditionsOp: 'or' as const,
       amountMode: 'expense' as const,
       percentile: 75,
+      quartile: 3,
+      weighting: 'equal' as const,
+      windowDays: 14,
+      frequencyUnit: 'week' as const,
+      outlierMethod: 'hampel' as const,
+      outlierThreshold: 2,
+      excludeOutliers: true,
+      fontSizeMode: 'static' as const,
+      staticFontSize: 24,
       showSampleInfo: true,
       showLowSampleWarning: true,
       minSampleSize: 5,
@@ -390,6 +404,25 @@ describe('dashboard queries', () => {
     expect(copy.id).not.toBe(original.id);
     expect(copy.type).toBe('statistical-card');
     expect(copy.meta).toEqual(meta);
+    expect(copy).toMatchObject({ width: 4, height: 2 });
+    await runMutator(() =>
+      dashboardApp.handlers['dashboard-update-widget']({
+        id: copy.id,
+        meta: { ...meta, name: 'Edited copy', minSampleSize: 9 },
+      }),
+    );
+    const [unchanged] = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'source',
+    });
+    const [edited] = await dashboardApp.handlers['dashboard-get-widgets']({
+      pageId: 'target',
+    });
+    expect(unchanged.meta).toEqual(meta);
+    expect(edited.meta).toEqual({
+      ...meta,
+      name: 'Edited copy',
+      minSampleSize: 9,
+    });
   });
 
   it('imports exported statistical settings and legacy settings without a monetary mode', async () => {
@@ -398,13 +431,27 @@ describe('dashboard queries', () => {
       'dashboard.json',
     );
     const meta = {
-      operation: 'mean',
-      amountMode: 'expense',
+      name: 'Imported analysis',
+      operation: 'mean' as const,
+      amountMode: 'expense' as const,
       excludeOutliers: false,
+      outlierMethod: 'iqr' as const,
+      outlierThreshold: 1.5,
+      frequencyUnit: 'day' as const,
+      fontSizeMode: 'dynamic' as const,
+      conditions: [
+        { field: 'payee' as const, op: 'is' as const, value: 'store' },
+      ],
+      conditionsOp: 'and' as const,
+      timeFrame: {
+        start: '2024-02-01',
+        end: '2024-02-15',
+        mode: 'static' as const,
+      },
       showSampleInfo: true,
       showLowSampleWarning: true,
       minSampleSize: 3,
-      statisticalPeriod: { type: 'month-to-date' },
+      statisticalPeriod: { type: 'month-to-date' as const },
     };
     const legacy = { operation: 'mean' };
     await db.insertWithSchema('dashboard_pages', {
@@ -441,6 +488,26 @@ describe('dashboard queries', () => {
       expect(widgets.map(widget => widget.meta)).toEqual(
         expect.arrayContaining([meta, legacy]),
       );
+      const imported = widgets.find(
+        widget => (widget.meta as { name?: string })?.name === meta.name,
+      );
+      expect(imported).toBeDefined();
+      if (!imported) throw new Error('Imported statistical card not found');
+      await runMutator(() =>
+        dashboardApp.handlers['dashboard-update-widget']({
+          id: imported.id,
+          meta: { ...meta, name: 'Reedited import', minSampleSize: 8 },
+        }),
+      );
+      const updated = await dashboardApp.handlers['dashboard-get-widgets']({
+        pageId: 'import-target',
+      });
+      expect(updated.map(widget => widget.meta)).toContainEqual({
+        ...meta,
+        name: 'Reedited import',
+        minSampleSize: 8,
+      });
+      expect(updated.map(widget => widget.meta)).toContainEqual(legacy);
     } finally {
       await fs.removeFile(filePath);
     }

@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   liveQuery: vi.fn(),
   day: '2017-01-01',
+  privacy: false,
+  narrow: false,
 }));
 
 vi.mock('@actual-app/core/platform/client/connection', () => ({
@@ -24,6 +26,12 @@ vi.mock('#components/reports/ReportCard', () => ({
 vi.mock('#hooks/useFormat', () => ({
   useFormat: () => (value: number) => `${value}.00`,
 }));
+vi.mock('#hooks/usePrivacyMode', () => ({
+  usePrivacyMode: () => mocks.privacy,
+}));
+vi.mock('@actual-app/components/hooks/useResponsive', () => ({
+  useResponsive: () => ({ isNarrowWidth: mocks.narrow }),
+}));
 vi.mock('./statisticalRanges', async importOriginal => ({
   ...(await importOriginal()),
   useStatisticalToday: () => mocks.day,
@@ -33,6 +41,8 @@ describe('StatisticalCard query safety', () => {
   beforeEach(() => {
     mocks.send.mockReset();
     mocks.day = '2017-01-01';
+    mocks.privacy = false;
+    mocks.narrow = false;
     mocks.liveQuery.mockReset();
     mocks.liveQuery.mockReturnValue({ unsubscribe: vi.fn() });
   });
@@ -52,6 +62,73 @@ describe('StatisticalCard query safety', () => {
     expect(screen.getByText('Invalid transaction filters')).toBeInTheDocument();
   });
 
+  it('resolves labeled conditions and combines custom AQL filters with OR', async () => {
+    const condition = {
+      field: 'category' as const,
+      op: 'is' as const,
+      value: 'category-1',
+      customName: 'Groceries',
+    };
+    const custom = {
+      field: 'notes' as const,
+      op: 'contains' as const,
+      value: '#tag',
+      customName: 'Exact tags',
+      queryFilter: { id: { $oneof: ['transaction-1'] } },
+    };
+    mocks.send.mockResolvedValue({
+      filters: [{ 'category.id': 'category-1' }],
+      errors: [],
+    });
+    render(
+      <TestProviders>
+        <StatisticalCard
+          widgetId="card"
+          onMetaChange={vi.fn()}
+          meta={{
+            conditions: [condition, custom],
+            conditionsOp: 'or',
+          }}
+        />
+      </TestProviders>,
+    );
+    await waitFor(() => expect(mocks.liveQuery).toHaveBeenCalled());
+    expect(mocks.send).toHaveBeenCalledWith('make-filters-from-conditions', {
+      conditions: [condition],
+    });
+    expect(mocks.liveQuery.mock.calls[0][0].state.filterExpressions[1]).toEqual(
+      {
+        $or: [{ 'category.id': 'category-1' }, custom.queryFilter],
+      },
+    );
+  });
+
+  it('explains when a custom query filter cannot be safely applied', async () => {
+    render(
+      <TestProviders>
+        <StatisticalCard
+          widgetId="card"
+          onMetaChange={vi.fn()}
+          meta={{
+            conditions: [
+              {
+                field: 'notes',
+                op: 'contains',
+                value: 'x',
+                customName: 'broken',
+                queryFilter: {},
+              },
+            ],
+          }}
+        />
+      </TestProviders>,
+    );
+    expect(
+      await screen.findByText('Unsupported custom transaction filter'),
+    ).toBeInTheDocument();
+    expect(mocks.liveQuery).not.toHaveBeenCalled();
+  });
+
   it('shows optional sample information for the transactions actually queried', async () => {
     mocks.send.mockResolvedValue({ filters: [], errors: [] });
     mocks.liveQuery.mockImplementation((_query, { onData }) => {
@@ -68,6 +145,33 @@ describe('StatisticalCard query safety', () => {
       </TestProviders>,
     );
     expect(await screen.findByText(/Transactions found/)).toBeInTheDocument();
+  });
+
+  it('hides result, sample and warning on narrow screens in privacy mode', async () => {
+    mocks.privacy = true;
+    mocks.narrow = true;
+    mocks.send.mockResolvedValue({ filters: [], errors: [] });
+    mocks.liveQuery.mockImplementation((_query, { onData }) => {
+      queueMicrotask(() => onData([{ amount: -12345, date: '2017-01-01' }]));
+      return { unsubscribe: vi.fn() };
+    });
+    render(
+      <TestProviders>
+        <StatisticalCard
+          widgetId="card"
+          onMetaChange={vi.fn()}
+          meta={{
+            showSampleInfo: true,
+            showLowSampleWarning: true,
+            minSampleSize: 2,
+          }}
+        />
+      </TestProviders>,
+    );
+    expect(await screen.findByText('Hidden')).toBeInTheDocument();
+    expect(screen.queryByText(/Transactions found/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Small sample')).not.toBeInTheDocument();
+    expect(screen.queryByText('12345.00')).not.toBeInTheDocument();
   });
 
   it('formats transaction counts as integers', async () => {

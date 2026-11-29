@@ -105,7 +105,47 @@ test.describe('Reports', () => {
       .getByRole('button', { name: 'Month to date' })
       .click();
     await page.getByLabel('Show sample information').check();
+    await expect(page).toMatchThemeScreenshots();
+    await page.getByLabel('Warn about small samples').check();
+    await page.getByLabel('Minimum observations').fill('100');
+    await page.getByTestId('field-select').nth(1).getByRole('button').click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Mean', exact: true })
+      .click();
+    await expect(page.getByText('Small sample', { exact: true })).toBeVisible();
+    await expect(page).toMatchThemeScreenshots();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page
+      .getByText('Small sample', { exact: true })
+      .scrollIntoViewIfNeeded();
+    await expect(page.getByText('Small sample', { exact: true })).toBeVisible();
+    const usedBounds = await page
+      .getByText('Transactions used', { exact: false })
+      .boundingBox();
+    const warningBounds = await page
+      .getByText('Small sample', { exact: true })
+      .boundingBox();
+    expect(usedBounds).not.toBeNull();
+    expect(warningBounds).not.toBeNull();
+    if (!usedBounds || !warningBounds) {
+      throw new Error('Sample details not laid out');
+    }
+    expect(warningBounds.y).toBeGreaterThanOrEqual(
+      usedBounds.y + usedBounds.height,
+    );
+    await expect(page).toMatchThemeScreenshots();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByTestId('field-select').nth(1).getByRole('button').click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Transaction count' })
+      .click();
     await page.getByRole('button', { name: 'Save widget' }).click();
+    await navigation.goToReportsPage();
+    await item.scrollIntoViewIfNeeded();
+    await expect(item).toContainText('Transaction count');
+    await item.getByRole('button', { name: /Statistical card/ }).click();
     await page.reload();
     await expect(
       page.getByText('Expense costs', { exact: true }),
@@ -142,6 +182,74 @@ test.describe('Reports', () => {
         }),
       ]),
     );
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Import', exact: true })
+      .click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'dashboard.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(exported),
+    });
+    await expect(
+      page.getByText(/Dashboard has been successfully imported/),
+    ).toBeVisible();
+    const importedItem = page.locator('.react-grid-item').last();
+    await importedItem.scrollIntoViewIfNeeded();
+    const imported = importedItem.getByRole('button', {
+      name: /Statistical card/,
+    });
+    await expect(imported).toBeVisible();
+    await imported.click();
+    await expect(
+      page.getByText('Transaction count', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel('Show sample information')).toBeChecked();
+    await expect(page.getByLabel('Warn about small samples')).toBeChecked();
+    await expect(page.getByLabel('Minimum observations')).toHaveValue('100');
+  });
+
+  test('allows future statistical periods without losing historical presets', async () => {
+    await reportsPage.addWidget('Statistical card');
+    const item = page.locator('.react-grid-item').last();
+    await item.scrollIntoViewIfNeeded();
+    const card = item.getByRole('button', { name: /Statistical card/ });
+    await card.click();
+    await page.getByTestId('field-select').first().getByRole('button').click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Month to date' })
+      .click();
+    await page.getByTestId('date-range-picker-trigger').click();
+    const picker = page.locator('[data-popover]');
+    await picker.getByRole('button', { name: 'Month', exact: true }).click();
+    await expect(
+      picker.getByRole('button', { name: 'February 2017' }).first(),
+    ).toBeEnabled();
+    await expect(
+      picker.getByRole('button', { name: '3 months', exact: true }),
+    ).toBeVisible();
+    await picker.getByRole('button', { name: 'February 2017' }).first().click();
+    await picker.getByRole('button', { name: 'February 2017' }).first().click();
+    await page.keyboard.press('Escape');
+    await expect(
+      page.getByText('Selected period', { exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Save widget' }).click();
+    await page.reload();
+    await expect(page.getByTestId('date-range-picker-trigger')).toContainText(
+      'Feb 2017',
+    );
+    await expect(
+      page.getByText('Selected period', { exact: true }),
+    ).toBeVisible();
+    await navigation.goToReportsPage();
+    await item.scrollIntoViewIfNeeded();
+    await expect(item).toContainText('Feb');
   });
 
   test('loads net worth graph and checks visuals', async () => {
