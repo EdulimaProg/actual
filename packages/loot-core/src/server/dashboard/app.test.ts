@@ -1,5 +1,10 @@
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import * as fs from '#platform/server/fs';
 import { aqlQuery } from '#server/aql';
 import * as db from '#server/db';
 import { loadMappings } from '#server/db/mappings';
@@ -347,6 +352,7 @@ describe('dashboard queries', () => {
     });
     const meta = {
       operation: 'percentile' as const,
+      amountMode: 'expense' as const,
       percentile: 75,
       timeFrame: {
         start: '2024-01-01',
@@ -380,5 +386,55 @@ describe('dashboard queries', () => {
     expect(copy.id).not.toBe(original.id);
     expect(copy.type).toBe('statistical-card');
     expect(copy.meta).toEqual(meta);
+  });
+
+  it('imports exported statistical settings and legacy settings without a monetary mode', async () => {
+    const filePath = join(
+      mkdtempSync(join(tmpdir(), 'actual-statistical-dashboard-')),
+      'dashboard.json',
+    );
+    const meta = {
+      operation: 'mean',
+      amountMode: 'expense',
+      excludeOutliers: false,
+    };
+    const legacy = { operation: 'mean' };
+    await db.insertWithSchema('dashboard_pages', {
+      id: 'import-target',
+      name: 'Target',
+    });
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        widgets: [
+          { type: 'statistical-card', x: 0, y: 0, width: 4, height: 2, meta },
+          {
+            type: 'statistical-card',
+            x: 4,
+            y: 0,
+            width: 4,
+            height: 2,
+            meta: legacy,
+          },
+        ],
+      }),
+    );
+    try {
+      await runMutator(() =>
+        dashboardApp.handlers['dashboard-import']({
+          filePath,
+          dashboardPageId: 'import-target',
+        }),
+      );
+      const widgets = await dashboardApp.handlers['dashboard-get-widgets']({
+        pageId: 'import-target',
+      });
+      expect(widgets.map(widget => widget.meta)).toEqual(
+        expect.arrayContaining([meta, legacy]),
+      );
+    } finally {
+      await fs.removeFile(filePath);
+    }
   });
 });

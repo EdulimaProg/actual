@@ -10,6 +10,185 @@ const rows = (values: number[]) =>
 
 describe('calculateStatistic', () => {
   it.each([
+    ['min', 1200],
+    ['max', 2500],
+    ['median', 1300],
+    ['mean', 5000 / 3],
+    ['percentile', 2260],
+    ['count', 3],
+  ] as const)('calculates expense costs for %s', (operation, expected) => {
+    const result = calculateStatistic(rows([-1200, -1300, -2500]), {
+      operation,
+      amountMode: 'expense',
+      percentile: 90,
+    });
+    expect(result.values[0]).toBeCloseTo(expected);
+  });
+
+  it('selects monetary modes before statistics without mutating transactions', () => {
+    const data = rows([-1200, -1300, 500, 0]);
+    expect(calculateStatistic(data, { operation: 'min' }).values).toEqual([
+      -1300,
+    ]);
+    expect(
+      calculateStatistic(data, { operation: 'mean', amountMode: 'absolute' })
+        .values,
+    ).toEqual([750]);
+    expect(
+      calculateStatistic(data, { operation: 'count', amountMode: 'income' })
+        .values,
+    ).toEqual([1]);
+    expect(
+      calculateStatistic(data, { operation: 'max', amountMode: 'income' })
+        .values,
+    ).toEqual([500]);
+    expect(data.map(row => row.amount)).toEqual([-1200, -1300, 500, 0]);
+  });
+
+  it('uses transformed values for moving averages and outlier detection', () => {
+    const data = rows([-100, -100, -100, -100, -10000, 100000]);
+    expect(
+      calculateStatistic(data, {
+        operation: 'outliers',
+        amountMode: 'expense',
+        outlierMethod: 'iqr',
+      }).values,
+    ).toEqual([1]);
+    expect(
+      calculateStatistic(data, {
+        operation: 'movingAverage',
+        amountMode: 'expense',
+        endDate: '2024-01-06',
+        windowDays: 7,
+        outlierMethod: 'iqr',
+        excludeOutliers: true,
+      }).values,
+    ).toEqual([100]);
+  });
+
+  it('calculates modes, deviation and frequency over expense costs', () => {
+    const data = rows([-100, -100, -300, 500]);
+    expect(
+      calculateStatistic(data, { operation: 'mode', amountMode: 'expense' })
+        .values,
+    ).toEqual([100]);
+    expect(
+      calculateStatistic(data, { operation: 'stddev', amountMode: 'expense' })
+        .values[0],
+    ).toBeCloseTo(Math.sqrt(80000 / 9));
+    expect(
+      calculateStatistic(data, {
+        operation: 'frequency',
+        amountMode: 'expense',
+        startDate: '2024-01-01',
+        endDate: '2024-01-03',
+      }).values,
+    ).toEqual([1]);
+  });
+
+  it('does not exclude detected outliers unless requested', () => {
+    const data = rows([-100, -100, -100, -100, -10000, 50000]);
+    expect(
+      calculateStatistic(data, {
+        operation: 'count',
+        amountMode: 'expense',
+        outlierMethod: 'iqr',
+      }).values,
+    ).toEqual([5]);
+    expect(
+      calculateStatistic(data, {
+        operation: 'count',
+        amountMode: 'expense',
+        outlierMethod: 'iqr',
+        excludeOutliers: true,
+      }).values,
+    ).toEqual([4]);
+  });
+
+  it('reports distinct reasons for empty and undefined results', () => {
+    expect(calculateStatistic([], { operation: 'mean' }).reason).toBe(
+      'no-transactions',
+    );
+    expect(calculateStatistic(rows([1, 2]), { operation: 'mode' }).reason).toBe(
+      'no-mode',
+    );
+    expect(
+      calculateStatistic(rows([1]), {
+        operation: 'movingAverage',
+        endDate: '2024-02-01',
+        windowDays: 2,
+      }).reason,
+    ).toBe('empty-window');
+    expect(
+      calculateStatistic(rows([1]), {
+        operation: 'percentile',
+        percentile: 101,
+      }).reason,
+    ).toBe('invalid-parameters');
+    expect(
+      calculateStatistic(rows([0, 100]), {
+        operation: 'mean',
+        outlierMethod: 'iqr',
+        outlierThreshold: 0,
+        excludeOutliers: true,
+      }).reason,
+    ).toBe('all-excluded');
+    expect(
+      calculateStatistic(rows([0]), { operation: 'weightedMean' }).reason,
+    ).toBe('undefined');
+  });
+
+  it('validates statistical parameters even when no transactions match', () => {
+    expect(
+      calculateStatistic([], { operation: 'percentile', percentile: 101 })
+        .reason,
+    ).toBe('invalid-parameters');
+    expect(
+      calculateStatistic([], {
+        operation: 'movingAverage',
+        endDate: '2024-01-01',
+        windowDays: 0,
+      }).reason,
+    ).toBe('invalid-parameters');
+  });
+
+  it('does not return non-finite weighted or moving averages', () => {
+    const data = rows([1e308, 1e308]);
+    expect(calculateStatistic(data, { operation: 'weightedMean' }).reason).toBe(
+      'undefined',
+    );
+    expect(
+      calculateStatistic(data, {
+        operation: 'weightedMean',
+        weighting: 'equal',
+      }).reason,
+    ).toBe('undefined');
+    expect(
+      calculateStatistic(data, {
+        operation: 'movingAverage',
+        endDate: '2024-01-02',
+      }).reason,
+    ).toBe('undefined');
+  });
+
+  it('distinguishes values excluded from a moving window by outlier filtering', () => {
+    const data = [
+      { date: '2024-01-01', amount: 100 },
+      { date: '2024-01-02', amount: 100 },
+      { date: '2024-01-03', amount: 100 },
+      { date: '2024-01-04', amount: 10000 },
+    ];
+    expect(
+      calculateStatistic(data, {
+        operation: 'movingAverage',
+        windowDays: 1,
+        endDate: '2024-01-04',
+        outlierMethod: 'iqr',
+        excludeOutliers: true,
+      }).reason,
+    ).toBe('all-excluded');
+  });
+  it.each([
     ['mean', [100, 200, 300], 200],
     ['median', [100, 200, 300], 200],
     ['median', [100, 200], 150],

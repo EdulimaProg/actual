@@ -88,6 +88,12 @@ test.describe('Reports', () => {
     await expect(card).toMatchThemeScreenshots();
     await card.click();
     await expect(page).toHaveURL(/\/reports\/statistical\//);
+    await page.getByTestId('field-select').nth(1).getByRole('button').click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Expense costs' })
+      .click();
+    await expect(page).toMatchThemeScreenshots();
     await page.getByTestId('field-select').first().getByRole('button').click();
     await page
       .getByRole('menu')
@@ -96,8 +102,34 @@ test.describe('Reports', () => {
     await page.getByRole('button', { name: 'Save widget' }).click();
     await page.reload();
     await expect(
+      page.getByText('Expense costs', { exact: true }),
+    ).toBeVisible();
+    await expect(
       page.getByText('Transaction count', { exact: true }),
     ).toBeVisible();
+    await navigation.goToReportsPage();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    const downloadPromise = page.waitForEvent('download');
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Export', exact: true })
+      .click();
+    const download = await downloadPromise;
+    const stream = await download.createReadStream();
+    let exported = '';
+    for await (const chunk of stream) exported += chunk.toString();
+    const dashboard = JSON.parse(exported);
+    expect(dashboard.widgets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'statistical-card',
+          meta: expect.objectContaining({
+            amountMode: 'expense',
+            operation: 'count',
+          }),
+        }),
+      ]),
+    );
   });
 
   test('loads net worth graph and checks visuals', async () => {

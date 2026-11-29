@@ -467,6 +467,7 @@ export type StatisticalWidget = AbstractWidget<
     conditionsOp?: 'and' | 'or';
     timeFrame?: TimeFrame;
     operation?: StatisticalOperation;
+    amountMode?: 'signed' | 'absolute' | 'expense' | 'income';
     weighting?: 'absolute' | 'equal';
     fontSizeMode?: 'dynamic' | 'static';
     staticFontSize?: number;

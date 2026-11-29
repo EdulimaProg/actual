@@ -109,14 +109,14 @@ function useStatistics(meta: Meta, start: string, end: string) {
   }, [start, end, conditions, conditionsOp]);
   return {
     ...state,
-    values: state.rows
+    result: state.rows
       ? calculateStatistic(state.rows, {
           ...meta,
           operation: meta.operation ?? 'mean',
           startDate: start,
           endDate: end,
-        }).values
-      : [],
+        })
+      : null,
   };
 }
 
@@ -139,7 +139,7 @@ function Result({
   const { t } = useTranslation();
   const format = useFormat();
   const [from, to] = fullDates(start, end);
-  const { rows, error, values } = useStatistics(meta, from, to);
+  const { rows, error, result } = useStatistics(meta, from, to);
   const operation = meta.operation ?? 'mean';
   if (error) {
     return (
@@ -149,10 +149,22 @@ function Result({
     );
   }
   if (!rows) return <ReportCardValueSkeleton />;
-  if (!values.length) {
+  if (!result?.values.length) {
     return (
       <View>
-        <Trans>No result</Trans>
+        {result?.reason === 'no-transactions' ? (
+          <Trans>No transactions found</Trans>
+        ) : result?.reason === 'empty-window' ? (
+          <Trans>No transactions in the moving average window</Trans>
+        ) : result?.reason === 'no-mode' ? (
+          <Trans>No mode found</Trans>
+        ) : result?.reason === 'invalid-parameters' ? (
+          <Trans>Invalid statistical parameters</Trans>
+        ) : result?.reason === 'all-excluded' ? (
+          <Trans>All values excluded by statistical filters</Trans>
+        ) : (
+          <Trans>Mathematically undefined result</Trans>
+        )}
       </View>
     );
   }
@@ -160,7 +172,7 @@ function Result({
     operation === 'count' ||
     operation === 'outliers' ||
     operation === 'frequency';
-  const formatted = values
+  const formatted = result.values
     .map(value =>
       operation === 'variance'
         ? `${format(value / 10000, 'number')} ${t('currency units squared')}`
@@ -390,6 +402,17 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
             fields={operations}
             value={operation}
             onChange={operation => setMeta({ ...meta, operation })}
+          />
+          <Trans>Amount interpretation</Trans>
+          <FieldSelect
+            fields={[
+              ['signed', t('Signed amounts')],
+              ['absolute', t('Absolute amounts')],
+              ['expense', t('Expense costs')],
+              ['income', t('Income only')],
+            ]}
+            value={meta.amountMode ?? 'signed'}
+            onChange={amountMode => setMeta({ ...meta, amountMode })}
           />
           {operation === 'percentile' &&
             numberInput(

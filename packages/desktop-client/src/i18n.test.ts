@@ -95,6 +95,8 @@ test('loads statistical card translations without replacing existing translation
   const result = await loadLanguage('pt-BR');
   expect(result.default['Statistical card']).toBe('Cartão estatístico');
   expect(result.default['Statistical mode']).toBe('Moda');
+  expect(result.default['Expense costs']).toBe('Custos de despesas');
+  expect(result.default['No mode found']).toBe('Nenhuma moda encontrada');
   expect(result.default.Mean).toBe('Média');
 });
 
