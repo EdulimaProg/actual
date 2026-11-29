@@ -88,17 +88,23 @@ test.describe('Reports', () => {
     await expect(card).toMatchThemeScreenshots();
     await card.click();
     await expect(page).toHaveURL(/\/reports\/statistical\//);
-    await page.getByTestId('field-select').nth(1).getByRole('button').click();
+    await page.getByTestId('field-select').nth(2).getByRole('button').click();
     await page
       .getByRole('menu')
       .getByRole('button', { name: 'Expense costs' })
       .click();
     await expect(page).toMatchThemeScreenshots();
-    await page.getByTestId('field-select').first().getByRole('button').click();
+    await page.getByTestId('field-select').nth(1).getByRole('button').click();
     await page
       .getByRole('menu')
       .getByRole('button', { name: 'Transaction count' })
       .click();
+    await page.getByTestId('field-select').first().getByRole('button').click();
+    await page
+      .getByRole('menu')
+      .getByRole('button', { name: 'Month to date' })
+      .click();
+    await page.getByLabel('Show sample information').check();
     await page.getByRole('button', { name: 'Save widget' }).click();
     await page.reload();
     await expect(
@@ -107,6 +113,10 @@ test.describe('Reports', () => {
     await expect(
       page.getByText('Transaction count', { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByText('Month to date', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel('Show sample information')).toBeChecked();
     await navigation.goToReportsPage();
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     const downloadPromise = page.waitForEvent('download');
@@ -126,6 +136,8 @@ test.describe('Reports', () => {
           meta: expect.objectContaining({
             amountMode: 'expense',
             operation: 'count',
+            showSampleInfo: true,
+            statisticalPeriod: { type: 'month-to-date' },
           }),
         }),
       ]),

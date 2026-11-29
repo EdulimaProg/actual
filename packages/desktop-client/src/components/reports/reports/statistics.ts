@@ -1,3 +1,4 @@
+import { isValidYearMonthDay } from '@actual-app/core/shared/months';
 import type {
   StatisticalOperation,
   StatisticalWidget,
@@ -30,11 +31,21 @@ export function calculateStatistic(
   values: number[];
   reason?:
     | 'no-transactions'
+    | 'no-matching-amounts'
     | 'empty-window'
     | 'no-mode'
     | 'invalid-parameters'
     | 'all-excluded'
     | 'undefined';
+  sample: {
+    found: number;
+    interpreted: number;
+    outliers: number;
+    excluded: number;
+    used: number;
+    inWindow: number;
+    usedInWindow: number;
+  };
 } {
   const mode = options.amountMode ?? 'signed';
   const selected = rows
@@ -53,95 +64,115 @@ export function calculateStatistic(
           : row.amount,
     }));
   const sorted = selected.map(row => row.amount).sort((a, b) => a - b);
-  const threshold =
-    options.outlierThreshold ?? (options.outlierMethod === 'hampel' ? 3 : 1.5);
-  if (
-    (options.outlierMethod && (!Number.isFinite(threshold) || threshold < 0)) ||
-    sorted.some(value => !Number.isFinite(value))
-  ) {
-    return { values: [], reason: 'invalid-parameters' };
-  }
-  if (options.operation === 'outliers' && !options.outlierMethod) {
-    return { values: [], reason: 'invalid-parameters' };
-  }
-  if (
-    (options.operation === 'percentile' &&
-      (!Number.isFinite(options.percentile ?? 50) ||
-        (options.percentile ?? 50) < 0 ||
-        (options.percentile ?? 50) > 100)) ||
-    (options.operation === 'quartile' &&
-      ![1, 2, 3].includes(options.quartile ?? 2)) ||
-    (options.operation === 'movingAverage' &&
-      (!Number.isInteger(options.windowDays ?? 7) ||
-        (options.windowDays ?? 7) < 1 ||
-        !Number.isFinite(Date.parse(`${options.endDate}T00:00:00Z`))))
-  ) {
-    return { values: [], reason: 'invalid-parameters' };
-  }
-  const frequencyDays =
-    (Date.parse(`${options.endDate}T00:00:00Z`) -
-      Date.parse(`${options.startDate}T00:00:00Z`)) /
-      86400000 +
-    1;
-  if (
-    options.operation === 'frequency' &&
-    (!Number.isFinite(frequencyDays) || frequencyDays <= 0)
-  ) {
-    return { values: [], reason: 'invalid-parameters' };
-  }
-  if (!sorted.length) {
-    return { values: [], reason: 'no-transactions' };
-  }
-
-  const q1 = options.outlierMethod === 'iqr' ? percentile(sorted, 0.25) : 0;
-  const q3 = options.outlierMethod === 'iqr' ? percentile(sorted, 0.75) : 0;
-  const median =
-    options.outlierMethod === 'hampel' ? percentile(sorted, 0.5) : 0;
-  const mad =
-    options.outlierMethod === 'hampel'
-      ? percentile(
-          sorted.map(value => Math.abs(value - median)).sort((a, b) => a - b),
-          0.5,
-        )
-      : 0;
-  const isOutlier = (value: number) =>
-    options.outlierMethod === 'hampel'
-      ? Math.abs(value - median) > threshold * 1.4826 * mad
-      : value < q1 - threshold * (q3 - q1) ||
-        value > q3 + threshold * (q3 - q1);
-  const outlierCount = options.outlierMethod
-    ? sorted.filter(isOutlier).length
-    : 0;
-  if (options.operation === 'outliers') return { values: [outlierCount] };
-  const values =
-    options.excludeOutliers && options.outlierMethod
-      ? sorted.filter(value => !isOutlier(value))
-      : sorted;
-  if (!values.length) return { values: [], reason: 'all-excluded' };
-  if (options.operation === 'count') return { values: [values.length] };
-  if (options.operation === 'frequency') {
-    return {
-      values: [
-        (values.length / frequencyDays) *
-          (options.frequencyUnit === 'week' ? 7 : 1),
-      ],
-    };
-  }
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  let result: number;
-  switch (options.operation) {
-    case 'mean':
-      result = mean;
-      break;
-    case 'weightedMean': {
-      if (options.weighting === 'equal') return finiteResult(mean);
-      const weight = values.reduce((sum, value) => sum + Math.abs(value), 0);
-      return finiteResult(
-        values.reduce((sum, value) => sum + value * Math.abs(value), 0) /
-          weight,
-      );
+  const sample = {
+    found: rows.length,
+    interpreted: selected.length,
+    outliers: 0,
+    excluded: 0,
+    used: 0,
+    inWindow: 0,
+    usedInWindow: 0,
+  };
+  function calculate(): {
+    values: number[];
+    reason?:
+      | 'no-transactions'
+      | 'no-matching-amounts'
+      | 'empty-window'
+      | 'no-mode'
+      | 'invalid-parameters'
+      | 'all-excluded'
+      | 'undefined';
+  } {
+    const threshold =
+      options.outlierThreshold ??
+      (options.outlierMethod === 'hampel' ? 3 : 1.5);
+    if (
+      (options.outlierMethod &&
+        (!Number.isFinite(threshold) || threshold < 0)) ||
+      sorted.some(value => !Number.isFinite(value))
+    ) {
+      return { values: [], reason: 'invalid-parameters' };
     }
-    case 'movingAverage': {
+    if (options.operation === 'outliers' && !options.outlierMethod) {
+      return { values: [], reason: 'invalid-parameters' };
+    }
+    if (
+      (options.operation === 'percentile' &&
+        (!Number.isFinite(options.percentile ?? 50) ||
+          (options.percentile ?? 50) < 0 ||
+          (options.percentile ?? 50) > 100)) ||
+      (options.operation === 'quartile' &&
+        ![1, 2, 3].includes(options.quartile ?? 2)) ||
+      (options.operation === 'movingAverage' &&
+        (!Number.isInteger(options.windowDays ?? 7) ||
+          (options.windowDays ?? 7) < 1 ||
+          !isValidYearMonthDay(options.endDate ?? '')))
+    ) {
+      return { values: [], reason: 'invalid-parameters' };
+    }
+    const frequencyDays =
+      (Date.parse(`${options.endDate}T00:00:00Z`) -
+        Date.parse(`${options.startDate}T00:00:00Z`)) /
+        86400000 +
+      1;
+    if (
+      options.operation === 'frequency' &&
+      (!isValidYearMonthDay(options.startDate ?? '') ||
+        !isValidYearMonthDay(options.endDate ?? '') ||
+        !Number.isFinite(frequencyDays) ||
+        frequencyDays <= 0)
+    ) {
+      return { values: [], reason: 'invalid-parameters' };
+    }
+    if (!sorted.length) {
+      if (options.operation === 'count' || options.operation === 'frequency') {
+        return { values: [0] };
+      }
+      return {
+        values: [],
+        reason: rows.length ? 'no-matching-amounts' : 'no-transactions',
+      };
+    }
+
+    const q1 = options.outlierMethod === 'iqr' ? percentile(sorted, 0.25) : 0;
+    const q3 = options.outlierMethod === 'iqr' ? percentile(sorted, 0.75) : 0;
+    const median =
+      options.outlierMethod === 'hampel' ? percentile(sorted, 0.5) : 0;
+    const mad =
+      options.outlierMethod === 'hampel'
+        ? percentile(
+            sorted.map(value => Math.abs(value - median)).sort((a, b) => a - b),
+            0.5,
+          )
+        : 0;
+    const isOutlier = (value: number) =>
+      options.outlierMethod === 'hampel'
+        ? Math.abs(value - median) > threshold * 1.4826 * mad
+        : value < q1 - threshold * (q3 - q1) ||
+          value > q3 + threshold * (q3 - q1);
+    const outlierCount = options.outlierMethod
+      ? sorted.filter(isOutlier).length
+      : 0;
+    sample.outliers = outlierCount;
+    sample.used = sorted.length;
+    if (options.operation === 'outliers') return { values: [outlierCount] };
+    const values =
+      options.excludeOutliers && options.outlierMethod
+        ? sorted.filter(value => !isOutlier(value))
+        : sorted;
+    sample.excluded = sorted.length - values.length;
+    sample.used = values.length;
+    if (options.operation === 'count') return { values: [values.length] };
+    if (options.operation === 'frequency') {
+      return {
+        values: [
+          (values.length / frequencyDays) *
+            (options.frequencyUnit === 'week' ? 7 : 1),
+        ],
+      };
+    }
+    if (options.operation === 'movingAverage') {
       const end = Date.parse(`${options.endDate}T00:00:00Z`);
       const windowDays = options.windowDays ?? 7;
       const windowBeforeOutliers = selected.filter(row => {
@@ -152,70 +183,93 @@ export function calculateStatistic(
         options.excludeOutliers && options.outlierMethod
           ? windowBeforeOutliers.filter(row => !isOutlier(row.amount))
           : windowBeforeOutliers;
+      sample.inWindow = windowBeforeOutliers.length;
+      sample.usedInWindow = window.length;
+      sample.used = window.length;
       if (!window.length) {
         return {
           values: [],
-          reason: windowBeforeOutliers.length ? 'all-excluded' : 'empty-window',
+          reason:
+            windowBeforeOutliers.length || !values.length
+              ? 'all-excluded'
+              : 'empty-window',
         };
       }
       return finiteResult(
         window.reduce((sum, row) => sum + row.amount, 0) / window.length,
       );
     }
-    case 'median':
-      result = percentile(values, 0.5);
-      break;
-    case 'min':
-      result = values[0];
-      break;
-    case 'max':
-      result = values[values.length - 1];
-      break;
-    case 'range':
-      result = values[values.length - 1] - values[0];
-      break;
-    case 'iqr':
-      result = percentile(values, 0.75) - percentile(values, 0.25);
-      break;
-    case 'variance':
-    case 'stddev': {
-      const variance =
-        values.reduce((sum, value) => sum + (value - mean) ** 2, 0) /
-        values.length;
-      result =
-        options.operation === 'variance' ? variance : Math.sqrt(variance);
-      break;
-    }
-    case 'percentile':
-    case 'quartile': {
-      const p =
-        options.operation === 'percentile'
-          ? (options.percentile ?? 50) / 100
-          : (options.quartile ?? 2) / 4;
-      result = percentile(values, p);
-      break;
-    }
-    case 'mode': {
-      const counts = new Map<number, number>();
-      for (const value of values) {
-        counts.set(value, (counts.get(value) ?? 0) + 1);
+    if (!values.length) return { values: [], reason: 'all-excluded' };
+    const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+    let result: number;
+    switch (options.operation) {
+      case 'mean':
+        result = mean;
+        break;
+      case 'weightedMean': {
+        if (options.weighting === 'equal') return finiteResult(mean);
+        const weight = values.reduce((sum, value) => sum + Math.abs(value), 0);
+        return finiteResult(
+          values.reduce((sum, value) => sum + value * Math.abs(value), 0) /
+            weight,
+        );
       }
-      let max = 0;
-      for (const count of counts.values()) max = Math.max(max, count);
-      return {
-        values:
-          max === 1
-            ? []
-            : [...counts]
-                .filter(([, count]) => count === max)
-                .map(([value]) => value),
-        ...(max === 1 && { reason: 'no-mode' as const }),
-      };
+      case 'median':
+        result = percentile(values, 0.5);
+        break;
+      case 'min':
+        result = values[0];
+        break;
+      case 'max':
+        result = values[values.length - 1];
+        break;
+      case 'range':
+        result = values[values.length - 1] - values[0];
+        break;
+      case 'iqr':
+        result = percentile(values, 0.75) - percentile(values, 0.25);
+        break;
+      case 'variance':
+      case 'stddev': {
+        const variance =
+          values.reduce((sum, value) => sum + (value - mean) ** 2, 0) /
+          values.length;
+        result =
+          options.operation === 'variance' ? variance : Math.sqrt(variance);
+        break;
+      }
+      case 'percentile':
+      case 'quartile': {
+        const p =
+          options.operation === 'percentile'
+            ? (options.percentile ?? 50) / 100
+            : (options.quartile ?? 2) / 4;
+        result = percentile(values, p);
+        break;
+      }
+      case 'mode': {
+        const counts = new Map<number, number>();
+        for (const value of values) {
+          counts.set(value, (counts.get(value) ?? 0) + 1);
+        }
+        let max = 0;
+        for (const count of counts.values()) max = Math.max(max, count);
+        return {
+          values:
+            max === 1
+              ? []
+              : [...counts]
+                  .filter(([, count]) => count === max)
+                  .map(([value]) => value),
+          ...(max === 1 && { reason: 'no-mode' as const }),
+        };
+      }
+      default:
+        return { values: [], reason: 'invalid-parameters' };
     }
-    default:
-      return { values: [], reason: 'invalid-parameters' };
+    return finiteResult(result);
   }
-  return finiteResult(result);
+  return { ...calculate(), sample };
 }
 
 function finiteResult(result: number): {

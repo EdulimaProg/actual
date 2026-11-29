@@ -9,6 +9,126 @@ const rows = (values: number[]) =>
   }));
 
 describe('calculateStatistic', () => {
+  it('rejects impossible calendar dates for frequency and moving averages', () => {
+    expect(
+      calculateStatistic([], {
+        operation: 'frequency',
+        startDate: '2023-02-29',
+        endDate: '2023-03-01',
+      }).reason,
+    ).toBe('invalid-parameters');
+    expect(
+      calculateStatistic(rows([100]), {
+        operation: 'movingAverage',
+        endDate: '2023-02-29',
+      }).reason,
+    ).toBe('invalid-parameters');
+  });
+  it('distinguishes a query with no rows from rows excluded by monetary interpretation', () => {
+    expect(
+      calculateStatistic([], { operation: 'mean', amountMode: 'expense' })
+        .reason,
+    ).toBe('no-transactions');
+    expect(
+      calculateStatistic(rows([100]), {
+        operation: 'mean',
+        amountMode: 'expense',
+      }).reason,
+    ).toBe('no-matching-amounts');
+  });
+  it('reports selected, detected, excluded and moving-window sample sizes', () => {
+    const data = rows([-100, -100, -100, -100, -10000, 500]);
+    const result = calculateStatistic(data, {
+      operation: 'movingAverage',
+      amountMode: 'expense',
+      outlierMethod: 'iqr',
+      excludeOutliers: true,
+      windowDays: 2,
+      endDate: '2024-01-06',
+    });
+    expect(result.sample).toEqual({
+      found: 6,
+      interpreted: 5,
+      outliers: 1,
+      excluded: 1,
+      used: 0,
+      inWindow: 1,
+      usedInWindow: 0,
+    });
+    expect(data[4].amount).toBe(-10000);
+  });
+
+  it('distinguishes detected outliers from excluded outliers', () => {
+    const result = calculateStatistic(rows([100, 100, 100, 100, 10000]), {
+      operation: 'mean',
+      outlierMethod: 'iqr',
+    });
+    expect(result.sample).toMatchObject({
+      found: 5,
+      interpreted: 5,
+      outliers: 1,
+      excluded: 0,
+      used: 5,
+    });
+  });
+  it('counts moving-window observations even when all values were excluded', () => {
+    const result = calculateStatistic(rows([0, 100]), {
+      operation: 'movingAverage',
+      outlierMethod: 'iqr',
+      outlierThreshold: 0,
+      excludeOutliers: true,
+      windowDays: 2,
+      endDate: '2024-01-02',
+    });
+    expect(result.reason).toBe('all-excluded');
+    expect(result.sample).toMatchObject({ inWindow: 2, usedInWindow: 0 });
+  });
+  it('returns zero for an empty count and valid frequency without masking invalid dates', () => {
+    expect(calculateStatistic([], { operation: 'count' }).values).toEqual([0]);
+    expect(
+      calculateStatistic([], {
+        operation: 'frequency',
+        startDate: '2024-01-01',
+        endDate: '2024-01-31',
+      }).values,
+    ).toEqual([0]);
+    expect(
+      calculateStatistic([], {
+        operation: 'frequency',
+        startDate: '2024-02-01',
+        endDate: '2024-01-01',
+      }).reason,
+    ).toBe('invalid-parameters');
+    expect(calculateStatistic([], { operation: 'mean' }).values).toEqual([]);
+    expect(
+      calculateStatistic([], { operation: 'outliers', outlierMethod: 'iqr' })
+        .reason,
+    ).toBe('no-transactions');
+  });
+
+  it('returns zero count and frequency when every observation is excluded', () => {
+    const options = {
+      outlierMethod: 'iqr' as const,
+      outlierThreshold: 0,
+      excludeOutliers: true,
+    };
+    expect(
+      calculateStatistic(rows([0, 100]), { ...options, operation: 'count' })
+        .values,
+    ).toEqual([0]);
+    expect(
+      calculateStatistic(rows([0, 100]), {
+        ...options,
+        operation: 'frequency',
+        startDate: '2024-01-01',
+        endDate: '2024-01-02',
+      }).values,
+    ).toEqual([0]);
+    expect(
+      calculateStatistic(rows([0, 100]), { ...options, operation: 'mean' })
+        .reason,
+    ).toBe('all-excluded');
+  });
   it.each([
     ['min', 1200],
     ['max', 2500],

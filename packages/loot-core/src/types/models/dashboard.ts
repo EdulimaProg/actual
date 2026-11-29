@@ -468,6 +468,12 @@ export type StatisticalWidget = AbstractWidget<
     timeFrame?: TimeFrame;
     operation?: StatisticalOperation;
     amountMode?: 'signed' | 'absolute' | 'expense' | 'income';
+    showSampleInfo?: boolean;
+    showLowSampleWarning?: boolean;
+    minSampleSize?: number;
+    statisticalPeriod?:
+      | { type: 'month-to-date' }
+      | { type: 'last-complete-months'; months: number };
     weighting?: 'absolute' | 'equal';
     fontSizeMode?: 'dynamic' | 'static';
     staticFontSize?: number;

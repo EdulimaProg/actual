@@ -354,6 +354,10 @@ describe('dashboard queries', () => {
       operation: 'percentile' as const,
       amountMode: 'expense' as const,
       percentile: 75,
+      showSampleInfo: true,
+      showLowSampleWarning: true,
+      minSampleSize: 5,
+      statisticalPeriod: { type: 'last-complete-months' as const, months: 3 },
       timeFrame: {
         start: '2024-01-01',
         end: '2024-12-31',
@@ -397,6 +401,10 @@ describe('dashboard queries', () => {
       operation: 'mean',
       amountMode: 'expense',
       excludeOutliers: false,
+      showSampleInfo: true,
+      showLowSampleWarning: true,
+      minSampleSize: 3,
+      statisticalPeriod: { type: 'month-to-date' },
     };
     const legacy = { operation: 'mean' };
     await db.insertWithSchema('dashboard_pages', {

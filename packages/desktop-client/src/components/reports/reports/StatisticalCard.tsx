@@ -3,12 +3,17 @@ import { Trans, useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 
 import { Button } from '@actual-app/components/button';
+import { useResponsive } from '@actual-app/components/hooks/useResponsive';
 import { Input } from '@actual-app/components/input';
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import * as monthUtils from '@actual-app/core/shared/months';
 import { q } from '@actual-app/core/shared/query';
+import {
+  getNumberFormat,
+  parseNumberFormat,
+} from '@actual-app/core/shared/util';
 import type {
   StatisticalOperation,
   StatisticalWidget,
@@ -28,10 +33,17 @@ import { calculateTimeRange } from '#components/reports/reportRanges';
 import { FieldSelect } from '#components/rules/RuleEditor';
 import { useDashboardWidget } from '#hooks/useDashboardWidget';
 import { useFormat } from '#hooks/useFormat';
+import { usePrivacyMode } from '#hooks/usePrivacyMode';
 import { useRuleConditionFilters } from '#hooks/useRuleConditionFilters';
+import { useSyncedPref } from '#hooks/useSyncedPref';
 import { liveQuery } from '#queries/liveQuery';
 import { useUpdateDashboardWidgetMutation } from '#reports/mutations';
 
+import {
+  makeStatisticalSlidingTimeFrame,
+  resolveStatisticalRange,
+  useStatisticalToday,
+} from './statisticalRanges';
 import { calculateStatistic } from './statistics';
 
 type Meta = NonNullable<StatisticalWidget['meta']>;
@@ -66,21 +78,44 @@ function useOperations(): [StatisticalOperation, string][] {
 }
 
 function useStatistics(meta: Meta, start: string, end: string) {
-  const [state, setState] = useState<{ rows: Row[] | null; error: boolean }>({
+  const [state, setState] = useState<{
+    key: string;
+    rows: Row[] | null;
+    error: 'filter' | 'query' | null;
+  }>({
+    key: '',
     rows: null,
-    error: false,
+    error: null,
   });
   const conditions = meta.conditions ?? EMPTY_CONDITIONS;
   const conditionsOp = meta.conditionsOp ?? 'and';
+  const queryKey = JSON.stringify([start, end, conditions, conditionsOp]);
   useEffect(() => {
     let cancelled = false;
     let subscription: ReturnType<typeof liveQuery<Row>> | undefined;
-    setState({ rows: null, error: false });
+    setState({ key: queryKey, rows: null, error: null });
     async function load() {
       try {
-        const { filters } = await send('make-filters-from-conditions', {
-          conditions: conditions.filter(condition => !condition.customName),
+        if (conditions.some(condition => condition.customName)) {
+          if (!cancelled) {
+            setState({ key: queryKey, rows: null, error: 'filter' });
+          }
+          return;
+        }
+        const response = await send('make-filters-from-conditions', {
+          conditions,
         });
+        if (
+          'errors' in response &&
+          Array.isArray(response.errors) &&
+          response.errors.length
+        ) {
+          if (!cancelled) {
+            setState({ key: queryKey, rows: null, error: 'filter' });
+          }
+          return;
+        }
+        const { filters } = response;
         if (cancelled) return;
         const query = q('transactions')
           .options({ splits: 'inline' })
@@ -91,14 +126,16 @@ function useStatistics(meta: Meta, start: string, end: string) {
           .select(['amount', 'date']);
         subscription = liveQuery<Row>(query, {
           onData: rows => {
-            if (!cancelled) setState({ rows, error: false });
+            if (!cancelled) setState({ key: queryKey, rows, error: null });
           },
           onError: () => {
-            if (!cancelled) setState({ rows: null, error: true });
+            if (!cancelled) {
+              setState({ key: queryKey, rows: null, error: 'query' });
+            }
           },
         });
       } catch {
-        if (!cancelled) setState({ rows: null, error: true });
+        if (!cancelled) setState({ key: queryKey, rows: null, error: 'query' });
       }
     }
     void load();
@@ -106,7 +143,8 @@ function useStatistics(meta: Meta, start: string, end: string) {
       cancelled = true;
       subscription?.unsubscribe();
     };
-  }, [start, end, conditions, conditionsOp]);
+  }, [start, end, conditions, conditionsOp, queryKey]);
+  if (state.key !== queryKey) return { rows: null, error: null, result: null };
   return {
     ...state,
     result: state.rows
@@ -138,33 +176,116 @@ function Result({
 }) {
   const { t } = useTranslation();
   const format = useFormat();
+  const [numberFormat] = useSyncedPref('numberFormat');
+  const [hideFraction] = useSyncedPref('hideFraction');
+  const integerFormat = getNumberFormat({
+    ...parseNumberFormat({ format: numberFormat, hideFraction }),
+    decimalPlaces: 0,
+  }).formatter;
+  const privacyEnabled = usePrivacyMode();
+  const { isNarrowWidth } = useResponsive();
   const [from, to] = fullDates(start, end);
   const { rows, error, result } = useStatistics(meta, from, to);
   const operation = meta.operation ?? 'mean';
   if (error) {
     return (
       <View role="alert">
-        <Trans>Unable to load transactions</Trans>
+        {error === 'filter' ? (
+          <Trans>Invalid transaction filters</Trans>
+        ) : (
+          <Trans>Unable to load transactions</Trans>
+        )}
       </View>
     );
   }
   if (!rows) return <ReportCardValueSkeleton />;
-  if (!result?.values.length) {
+  if (privacyEnabled && isNarrowWidth) {
     return (
       <View>
-        {result?.reason === 'no-transactions' ? (
-          <Trans>No transactions found</Trans>
-        ) : result?.reason === 'empty-window' ? (
-          <Trans>No transactions in the moving average window</Trans>
-        ) : result?.reason === 'no-mode' ? (
-          <Trans>No mode found</Trans>
-        ) : result?.reason === 'invalid-parameters' ? (
-          <Trans>Invalid statistical parameters</Trans>
-        ) : result?.reason === 'all-excluded' ? (
-          <Trans>All values excluded by statistical filters</Trans>
-        ) : (
-          <Trans>Mathematically undefined result</Trans>
+        <Trans>Hidden</Trans>
+      </View>
+    );
+  }
+  const minSampleSize = meta.minSampleSize ?? 1;
+  if (
+    meta.showLowSampleWarning &&
+    (!Number.isInteger(minSampleSize) || minSampleSize < 1)
+  ) {
+    return (
+      <View role="alert">
+        <Trans>Invalid statistical parameters</Trans>
+      </View>
+    );
+  }
+  const sampleDetails = meta.showSampleInfo && result && (
+    <PrivacyFilter>
+      <View style={{ fontSize: 12, textAlign: 'center' }}>
+        <div>
+          <Trans>Transactions found</Trans>:{' '}
+          {integerFormat.format(result.sample.found)}
+        </div>
+        <div>
+          <Trans>After amount interpretation</Trans>:{' '}
+          {integerFormat.format(result.sample.interpreted)}
+        </div>
+        {meta.outlierMethod && (
+          <div>
+            <Trans>Outliers detected</Trans>:{' '}
+            {integerFormat.format(result.sample.outliers)}
+          </div>
         )}
+        {meta.outlierMethod && (
+          <div>
+            <Trans>Outliers excluded</Trans>:{' '}
+            {integerFormat.format(result.sample.excluded)}
+          </div>
+        )}
+        <div>
+          <Trans>Transactions used</Trans>:{' '}
+          {integerFormat.format(result.sample.used)}
+        </div>
+        {operation === 'movingAverage' && (
+          <div>
+            <Trans>Transactions in moving window</Trans>:{' '}
+            {integerFormat.format(result.sample.inWindow)}
+          </div>
+        )}
+        {operation === 'movingAverage' && (
+          <div>
+            <Trans>Transactions used in moving window</Trans>:{' '}
+            {integerFormat.format(result.sample.usedInWindow)}
+          </div>
+        )}
+      </View>
+    </PrivacyFilter>
+  );
+  if (!result?.values.length) {
+    return (
+      <View
+        style={{
+          alignItems: 'center',
+          justifyContent: 'center',
+          textAlign: 'center',
+        }}
+      >
+        <PrivacyFilter>
+          {result?.reason === 'no-transactions' ? (
+            <Trans>No transactions found</Trans>
+          ) : result?.reason === 'no-matching-amounts' ? (
+            <Trans>No transactions match the amount interpretation</Trans>
+          ) : result?.reason === 'empty-window' ? (
+            <Trans>No transactions in the moving average window</Trans>
+          ) : result?.reason === 'no-mode' ? (
+            <Trans>No mode found</Trans>
+          ) : result?.reason === 'invalid-parameters' ? (
+            <Trans>Invalid statistical parameters</Trans>
+          ) : result?.reason === 'all-excluded' ? (
+            <Trans>All values excluded by statistical filters</Trans>
+          ) : (
+            <Trans>Mathematically undefined result</Trans>
+          )}
+        </PrivacyFilter>
+        {sampleDetails}
       </View>
     );
   }
@@ -176,9 +297,11 @@ function Result({
     .map(value =>
       operation === 'variance'
         ? `${format(value / 10000, 'number')} ${t('currency units squared')}`
-        : numeric
-          ? format(value, 'number')
-          : format(Math.round(value), 'financial'),
+        : operation === 'count' || operation === 'outliers'
+          ? integerFormat.format(value)
+          : numeric
+            ? format(value, 'number')
+            : format(Math.round(value), 'financial'),
     )
     .join(', ');
   return (
@@ -210,6 +333,16 @@ function Result({
             : ''}
         </PrivacyFilter>
       </FinancialText>
+      {sampleDetails}
+      {meta.showLowSampleWarning &&
+        !['count', 'outliers'].includes(operation) &&
+        result.sample.used < minSampleSize && (
+          <PrivacyFilter>
+            <View>
+              <Trans>Small sample</Trans>
+            </View>
+          </PrivacyFilter>
+        )}
     </View>
   );
 }
@@ -228,7 +361,15 @@ export function StatisticalCard({
   const { t } = useTranslation();
   const [renaming, setRenaming] = useState(false);
   const operations = useOperations();
-  const [start, end] = calculateTimeRange(meta?.timeFrame, defaultTimeFrame());
+  const today = useStatisticalToday();
+  const range = resolveStatisticalRange(
+    meta?.timeFrame,
+    defaultTimeFrame(),
+    meta?.statisticalPeriod,
+    today,
+  );
+  const [start, end] =
+    range ?? calculateTimeRange(meta?.timeFrame, defaultTimeFrame());
   return (
     <ReportCard
       widgetId={widgetId}
@@ -248,7 +389,13 @@ export function StatisticalCard({
             }}
             onClose={() => setRenaming(false)}
           />
-          <DateRange start={start} end={end} />
+          {start.length === 10 && end.length === 10 ? (
+            <span>
+              {start} – {end}
+            </span>
+          ) : (
+            <DateRange start={start} end={end} />
+          )}
           <span>
             {
               operations.find(
@@ -256,9 +403,21 @@ export function StatisticalCard({
               )?.[1]
             }
           </span>
+          {meta?.outlierMethod && (
+            <span>
+              {' '}
+              · {meta.outlierMethod === 'iqr' ? t('IQR') : t('Hampel')}
+            </span>
+          )}
         </View>
         <View style={{ flex: 1, justifyContent: 'center' }}>
-          <Result meta={meta ?? {}} start={start} end={end} />
+          {range ? (
+            <Result meta={meta ?? {}} start={start} end={end} />
+          ) : (
+            <View role="alert">
+              <Trans>Invalid statistical parameters</Trans>
+            </View>
+          )}
         </View>
       </View>
     </ReportCard>
@@ -278,17 +437,22 @@ export function StatisticalReport() {
 function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
   const { t } = useTranslation();
   const operations = useOperations();
+  const today = useStatisticalToday();
   const [meta, setMeta] = useState<Meta>(widget?.meta ?? {});
+  const [slidingUnit, setSlidingUnit] = useState<'days' | 'months' | null>(
+    null,
+  );
+  const [slidingCount, setSlidingCount] = useState(3);
   const filters = useRuleConditionFilters(meta.conditions, meta.conditionsOp);
-  const [start, setStart] = useState(
-    () => calculateTimeRange(meta.timeFrame, defaultTimeFrame())[0],
-  );
-  const [end, setEnd] = useState(
-    () => calculateTimeRange(meta.timeFrame, defaultTimeFrame())[1],
-  );
-  const [mode, setMode] = useState<TimeFrame['mode']>(
-    () => calculateTimeRange(meta.timeFrame, defaultTimeFrame())[2],
-  );
+  const initialRange =
+    resolveStatisticalRange(
+      meta.timeFrame,
+      defaultTimeFrame(),
+      meta.statisticalPeriod,
+    ) ?? calculateTimeRange(meta.timeFrame, defaultTimeFrame());
+  const [start, setStart] = useState(() => initialRange[0]);
+  const [end, setEnd] = useState(() => initialRange[1]);
+  const [mode, setMode] = useState<TimeFrame['mode']>(() => initialRange[2]);
   const [bounds, setBounds] = useState({
     earliest: monthUtils.currentDay(),
     latest: monthUtils.currentDay(),
@@ -313,6 +477,21 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
     .reverse()
     .map(name => ({ name }));
   const operation = meta.operation ?? 'mean';
+  const slidingTimeFrame = slidingUnit
+    ? makeStatisticalSlidingTimeFrame(slidingUnit, slidingCount, today)
+    : null;
+  const selectedRange =
+    meta.statisticalPeriod !== undefined
+      ? resolveStatisticalRange(
+          meta.timeFrame,
+          defaultTimeFrame(),
+          meta.statisticalPeriod,
+          today,
+        )
+      : slidingUnit
+        ? slidingTimeFrame && calculateTimeRange(slidingTimeFrame)
+        : calculateTimeRange({ start, end, mode });
+  const [effectiveStart, effectiveEnd] = selectedRange ?? [start, end, mode];
   const currentMeta = {
     ...meta,
     conditions: filters.conditions,
@@ -346,9 +525,10 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
     >
       <Header
         allMonths={allMonths}
-        start={start}
-        end={end}
+        start={effectiveStart}
+        end={effectiveEnd}
         mode={mode}
+        granularities={['month', 'day']}
         earliestTransaction={bounds.earliest}
         latestTransaction={bounds.latest}
         show1Month
@@ -356,6 +536,8 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
           setStart(start);
           setEnd(end);
           setMode(mode);
+          setSlidingUnit(null);
+          setMeta({ ...meta, statisticalPeriod: undefined });
         }}
         filters={filters.conditions}
         conditionsOp={filters.conditionsOp}
@@ -366,13 +548,23 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
       >
         <Button
           variant="primary"
-          isDisabled={!widget}
+          isDisabled={!widget || !selectedRange}
           onPress={() => {
             if (widget) {
               update.mutate({
                 widget: {
                   id: widget.id,
-                  meta: { ...currentMeta, timeFrame: { start, end, mode } },
+                  meta: {
+                    ...currentMeta,
+                    timeFrame:
+                      selectedRange && meta.statisticalPeriod
+                        ? {
+                            start: effectiveStart,
+                            end: effectiveEnd,
+                            mode: 'static',
+                          }
+                        : (slidingTimeFrame ?? { start, end, mode }),
+                  },
                 },
               });
             }
@@ -397,6 +589,52 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
             gap: 12,
           }}
         >
+          <Trans>Period</Trans>
+          <FieldSelect
+            fields={[
+              ['existing', t('Selected period')],
+              ['days', t('Last N days')],
+              ['months', t('Last N months including current month')],
+              ['month-to-date', t('Month to date')],
+              ['last-complete-months', t('Last complete months')],
+            ]}
+            value={meta.statisticalPeriod?.type ?? slidingUnit ?? 'existing'}
+            onChange={type => {
+              if (type === 'days' || type === 'months') {
+                setSlidingUnit(type);
+                setMeta({ ...meta, statisticalPeriod: undefined });
+              } else {
+                setSlidingUnit(null);
+                setMeta({
+                  ...meta,
+                  statisticalPeriod:
+                    type === 'existing'
+                      ? undefined
+                      : type === 'month-to-date'
+                        ? { type }
+                        : { type, months: 3 },
+                });
+              }
+            }}
+          />
+          {slidingUnit &&
+            numberInput(
+              slidingUnit === 'days' ? t('Days') : t('Months'),
+              slidingCount,
+              setSlidingCount,
+              1,
+            )}
+          {meta.statisticalPeriod?.type === 'last-complete-months' &&
+            numberInput(
+              t('Months'),
+              meta.statisticalPeriod.months,
+              months =>
+                setMeta({
+                  ...meta,
+                  statisticalPeriod: { type: 'last-complete-months', months },
+                }),
+              1,
+            )}
           <Trans>Show as</Trans>
           <FieldSelect
             fields={operations}
@@ -480,6 +718,35 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
               200,
             )}
         </View>
+        <View style={{ gap: 8 }}>
+          <label>
+            <input
+              type="checkbox"
+              checked={meta.showSampleInfo ?? false}
+              onChange={event =>
+                setMeta({ ...meta, showSampleInfo: event.target.checked })
+              }
+            />{' '}
+            <Trans>Show sample information</Trans>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={meta.showLowSampleWarning ?? false}
+              onChange={event =>
+                setMeta({ ...meta, showLowSampleWarning: event.target.checked })
+              }
+            />{' '}
+            <Trans>Warn about small samples</Trans>
+          </label>
+          {meta.showLowSampleWarning &&
+            numberInput(
+              t('Minimum observations'),
+              meta.minSampleSize ?? 1,
+              minSampleSize => setMeta({ ...meta, minSampleSize }),
+              1,
+            )}
+        </View>
         <View
           style={{
             flexDirection: 'row',
@@ -525,7 +792,17 @@ function StatisticalEditor({ widget }: { widget?: StatisticalWidget }) {
           )}
         </View>
         <View style={{ flex: 1, justifyContent: 'center' }}>
-          <Result meta={currentMeta} start={start} end={end} />
+          {selectedRange ? (
+            <Result
+              meta={currentMeta}
+              start={effectiveStart}
+              end={effectiveEnd}
+            />
+          ) : (
+            <View role="alert">
+              <Trans>Invalid statistical parameters</Trans>
+            </View>
+          )}
         </View>
       </View>
     </Page>

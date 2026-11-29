@@ -118,6 +118,16 @@ test('provides every statistical card message for the supported translated langu
     'zh-Hant',
   ]) {
     const translations = statisticalCardTranslations[locale];
+    for (const key of [
+      'Transactions found',
+      'Small sample',
+      'Show sample information',
+      'Last N days',
+      'Month to date',
+      'No transactions match the amount interpretation',
+    ]) {
+      expect(translations[key]).toBeTruthy();
+    }
     expect(Object.keys(translations).sort()).toEqual(reference);
     expect(
       Object.values(translations).every(value => value.trim().length > 0),
